@@ -61,6 +61,8 @@ jobs:
           pip install requests openpyxl
 
       - name: Run fetch_d1_stats.py
+        env:
+          PEAR_API_KEY: ${{ secrets.PEAR_API_KEY }}
         run: python scripts/fetch_d1_stats.py
 
       - name: Commit data files and push branch
@@ -93,4 +95,4 @@ jobs:
           BRANCH="${{ steps.commit.outputs.branch }}"
           DATE="${{ steps.commit.outputs.date }}"
           YEAR="$(date -u +%Y)"
-          gh pr create --base main --head "$BRANCH" --title "stats: weekly D1 softball update ${DATE}" --body "Weekly D1 Softball Stats ${DATE}. All 30 conferences, batters/pitchers/fielding. Merge to auto-deploy to Vercel."
+          gh pr create --base main --head "$BRANCH" --title "stats: weekly D1 softball update ${DATE}" --body "Weekly D1 Softball Stats ${DATE}. All D1 conferences, batters/pitchers/fielding, from PEARatings. Merge to auto-deploy to Vercel."
