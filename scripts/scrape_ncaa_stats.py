@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import random
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -45,7 +46,10 @@ DEGRADED_THRESHOLD = float(os.environ.get("NCAA_DEGRADED_THRESHOLD", "0.15"))
 LOG_FILE = os.environ.get("NCAA_LOG_FILE", "ncaa_scraper.log")
 
 BASE_URL = "https://www.ncaa.com"
-STATS_LANDING = f"{BASE_URL}/stats/softball/d1/current"
+# The bare /stats/softball/d1/current URL is a 404, so use a real stat page
+# (Batting Average) as the landing page. Every stat page carries the full
+# category dropdown that discover_paths() reads.
+STATS_LANDING = f"{BASE_URL}/stats/softball/d1/current/individual/271"
 
 HEADERS = {
     "User-Agent": (
@@ -66,6 +70,9 @@ HEADERS = {
 }
 
 # ── All stat categories (discovered from ncaa.com dropdowns) ─────────────────
+# A wrong ID doesn't always fail: it can return a different stat's table. So
+# discover_paths() re-checks these against the live dropdown on every run, and
+# these values are only the fallback.
 INDIVIDUAL_STATS = [
     ("Assists",                        "/stats/softball/d1/current/individual/1301"),
     ("Assists Per Game",               "/stats/softball/d1/current/individual/1302"),
@@ -79,36 +86,36 @@ INDIVIDUAL_STATS = [
     ("Hit Batters",                    "/stats/softball/d1/current/individual/594"),
     ("Hit By Pitch",                   "/stats/softball/d1/current/individual/1235"),
     ("Hit by Pitch per Game",          "/stats/softball/d1/current/individual/414"),
-    ("Hits",                           "/stats/softball/d1/current/individual/592"),
-    ("Hits Allowed Per Seven Innings", "/stats/softball/d1/current/individual/413"),
+    ("Hits",                           "/stats/softball/d1/current/individual/1088"),
+    ("Hits Allowed Per Seven Innings", "/stats/softball/d1/current/individual/511"),
     ("Home Runs",                      "/stats/softball/d1/current/individual/514"),
-    ("Home Runs Per Game",             "/stats/softball/d1/current/individual/278"),
-    ("Innings Pitched",                "/stats/softball/d1/current/individual/1233"),
-    ("On Base Percentage",             "/stats/softball/d1/current/individual/280"),
-    ("Pitching Appearances",           "/stats/softball/d1/current/individual/1236"),
-    ("RBIs",                           "/stats/softball/d1/current/individual/593"),
-    ("Runs",                           "/stats/softball/d1/current/individual/591"),
-    ("Runs Batted In Per Game",        "/stats/softball/d1/current/individual/284"),
-    ("Runs per Game",                  "/stats/softball/d1/current/individual/285"),
-    ("Sacrifice Bunts per game",       "/stats/softball/d1/current/individual/286"),
-    ("Sacrifice Flies",                "/stats/softball/d1/current/individual/1238"),
-    ("Saves",                          "/stats/softball/d1/current/individual/1234"),
-    ("Shutouts",                       "/stats/softball/d1/current/individual/1245"),
-    ("Slugging Percentage",            "/stats/softball/d1/current/individual/288"),
-    ("Stolen Base Percentage",         "/stats/softball/d1/current/individual/1269"),
-    ("Stolen Bases",                   "/stats/softball/d1/current/individual/590"),
-    ("Stolen Bases Per Game",          "/stats/softball/d1/current/individual/291"),
-    ("Strikeout-to-Walk Ratio",        "/stats/softball/d1/current/individual/412"),
-    ("Strikeouts",                     "/stats/softball/d1/current/individual/596"),
-    ("Strikeouts Per Seven Innings",   "/stats/softball/d1/current/individual/411"),
-    ("Total Bases",                    "/stats/softball/d1/current/individual/595"),
-    ("Toughest to Strike Out",         "/stats/softball/d1/current/individual/293"),
-    ("Triples",                        "/stats/softball/d1/current/individual/1087"),
-    ("Triples Per Game",               "/stats/softball/d1/current/individual/295"),
-    ("Victories",                      "/stats/softball/d1/current/individual/1246"),
+    ("Home Runs Per Game",             "/stats/softball/d1/current/individual/272"),
+    ("Innings Pitched",                "/stats/softball/d1/current/individual/1267"),
+    ("On Base Percentage",             "/stats/softball/d1/current/individual/510"),
+    ("Pitching Appearances",           "/stats/softball/d1/current/individual/1233"),
+    ("RBIs",                           "/stats/softball/d1/current/individual/865"),
+    ("Runs",                           "/stats/softball/d1/current/individual/1298"),
+    ("Runs Batted In Per Game",        "/stats/softball/d1/current/individual/273"),
+    ("Runs per Game",                  "/stats/softball/d1/current/individual/353"),
+    ("Sacrifice Bunts per game",       "/stats/softball/d1/current/individual/413"),
+    ("Sacrifice Flies",                "/stats/softball/d1/current/individual/507"),
+    ("Saves",                          "/stats/softball/d1/current/individual/280"),
+    ("Shutouts",                       "/stats/softball/d1/current/individual/540"),
+    ("Slugging Percentage",            "/stats/softball/d1/current/individual/343"),
+    ("Stolen Base Percentage",         "/stats/softball/d1/current/individual/1290"),
+    ("Stolen Bases",                   "/stats/softball/d1/current/individual/1243"),
+    ("Stolen Bases Per Game",          "/stats/softball/d1/current/individual/277"),
+    ("Strikeout-to-Walk Ratio",        "/stats/softball/d1/current/individual/1187"),
+    ("Strikeouts",                     "/stats/softball/d1/current/individual/539"),
+    ("Strikeouts Per Seven Innings",   "/stats/softball/d1/current/individual/278"),
+    ("Total Bases",                    "/stats/softball/d1/current/individual/1151"),
+    ("Toughest to Strike Out",         "/stats/softball/d1/current/individual/354"),
+    ("Triples",                        "/stats/softball/d1/current/individual/515"),
+    ("Triples Per Game",               "/stats/softball/d1/current/individual/275"),
+    ("Victories",                      "/stats/softball/d1/current/individual/279"),
     ("WHIP",                           "/stats/softball/d1/current/individual/1237"),
-    ("Walks Allowed Per Seven Innings","/stats/softball/d1/current/individual/409"),
-    ("Walks Per Game",                 "/stats/softball/d1/current/individual/297"),
+    ("Walks Allowed Per Seven Innings","/stats/softball/d1/current/individual/512"),
+    ("Walks Per Game",                 "/stats/softball/d1/current/individual/344"),
 ]
 
 TEAM_STATS = [
@@ -125,24 +132,24 @@ TEAM_STATS = [
     ("Hits Allowed Per Seven Innings",  "/stats/softball/d1/current/team/1230"),
     ("Home Runs",                       "/stats/softball/d1/current/team/1228"),
     ("Home Runs per game",              "/stats/softball/d1/current/team/345"),
-    ("On Base Percentage",              "/stats/softball/d1/current/team/354"),
+    ("On Base Percentage",              "/stats/softball/d1/current/team/862"),
     ("RBIs Per Game",                   "/stats/softball/d1/current/team/1300"),
-    ("Runs Batted In",                  "/stats/softball/d1/current/team/1226"),
-    ("Scoring",                         "/stats/softball/d1/current/team/357"),
-    ("Shutouts",                        "/stats/softball/d1/current/team/1227"),
-    ("Slugging Percentage",             "/stats/softball/d1/current/team/358"),
-    ("Stolen Bases per Game",           "/stats/softball/d1/current/team/361"),
+    ("Runs Batted In",                  "/stats/softball/d1/current/team/1299"),
+    ("Scoring",                         "/stats/softball/d1/current/team/284"),
+    ("Shutouts",                        "/stats/softball/d1/current/team/1084"),
+    ("Slugging Percentage",             "/stats/softball/d1/current/team/349"),
+    ("Stolen Bases per Game",           "/stats/softball/d1/current/team/348"),
     ("Strikeout-to-Walk Ratio",         "/stats/softball/d1/current/team/1188"),
-    ("Team Strikeouts Per Seven Innings","/stats/softball/d1/current/team/363"),
-    ("Total Runs",                      "/stats/softball/d1/current/team/1221"),
-    ("Total Sacrifice Bunts",           "/stats/softball/d1/current/team/1222"),
-    ("Total Sacrifice Flies",           "/stats/softball/d1/current/team/1223"),
-    ("Total Stolen Bases",              "/stats/softball/d1/current/team/1220"),
+    ("Team Strikeouts Per Seven Innings","/stats/softball/d1/current/team/864"),
+    ("Total Runs",                      "/stats/softball/d1/current/team/1238"),
+    ("Total Sacrifice Bunts",           "/stats/softball/d1/current/team/1241"),
+    ("Total Sacrifice Flies",           "/stats/softball/d1/current/team/1242"),
+    ("Total Stolen Bases",              "/stats/softball/d1/current/team/1239"),
     ("Triple Plays",                    "/stats/softball/d1/current/team/1246"),
-    ("Triples",                         "/stats/softball/d1/current/team/1219"),
-    ("Triples per Game",                "/stats/softball/d1/current/team/366"),
-    ("WHIP",                            "/stats/softball/d1/current/team/367"),
-    ("WL Percentage",                   "/stats/softball/d1/current/team/368"),
+    ("Triples",                         "/stats/softball/d1/current/team/1227"),
+    ("Triples per Game",                "/stats/softball/d1/current/team/347"),
+    ("WHIP",                            "/stats/softball/d1/current/team/1236"),
+    ("WL Percentage",                   "/stats/softball/d1/current/team/320"),
     ("Walks",                           "/stats/softball/d1/current/team/1223"),
 ]
 
@@ -182,6 +189,10 @@ def fetch_page(url: str):
             return BeautifulSoup(resp.text, "lxml")
         except requests.RequestException as e:
             status = getattr(e.response, "status_code", None)
+            if status == 404:
+                # The page doesn't exist (bad stat ID); retrying can't help.
+                log.error(f"HTTP 404 for {url}: stat ID is probably wrong")
+                return None
             log.warning(
                 f"Attempt {attempt}/{MAX_RETRIES} failed for {url}"
                 f"{f' (HTTP {status})' if status else ''}: {e}"
@@ -223,6 +234,34 @@ def parse_table(soup):
                 rows.append(cells)
 
     return headers, rows
+
+
+def discover_paths() -> dict:
+    """Read {(stat_type, name): path} from NCAA's category dropdown.
+
+    Returns {} if the page can't be fetched, leaving the hardcoded paths."""
+    soup = fetch_page(STATS_LANDING)
+    if not soup:
+        return {}
+    paths = {}
+    for option in soup.find_all("option"):
+        path = option.get("value") or ""
+        match = re.fullmatch(r"/stats/softball/d1/current/(individual|team)/\d+", path)
+        if match:
+            paths[(match.group(1), option.get_text(strip=True))] = path
+    return paths
+
+
+def resolve_path(paths: dict, stat_type: str, name: str, fallback: str) -> str:
+    """Prefer the live dropdown's path for a category over the hardcoded one."""
+    path = paths.get((stat_type, name))
+    if path is None:
+        if paths:
+            log.warning(f"'{name}' ({stat_type}) is not in NCAA's dropdown; using {fallback}")
+        return fallback
+    if path != fallback:
+        log.warning(f"'{name}' ({stat_type}) moved: {fallback} -> {path}")
+    return path
 
 
 def scrape_stat_category(name: str, path: str) -> dict:
@@ -359,14 +398,23 @@ def run():
         "team": {},
     }
 
+    paths = discover_paths()
+    if not paths:
+        log.warning("Could not read NCAA's category dropdown; using hardcoded stat IDs")
+    polite_sleep()
+
     log.info(f"Scraping {len(INDIVIDUAL_STATS)} individual stat categories...")
     for name, path in INDIVIDUAL_STATS:
-        result["individual"][name] = scrape_stat_category(name, path)
+        result["individual"][name] = scrape_stat_category(
+            name, resolve_path(paths, "individual", name, path)
+        )
         polite_sleep()
 
     log.info(f"Scraping {len(TEAM_STATS)} team stat categories...")
     for name, path in TEAM_STATS:
-        result["team"][name] = scrape_stat_category(name, path)
+        result["team"][name] = scrape_stat_category(
+            name, resolve_path(paths, "team", name, path)
+        )
         polite_sleep()
 
     # Don't let a throttled run blank out categories that were good yesterday:
@@ -430,7 +478,7 @@ def run():
     if degraded:
         log.error(
             f"DEGRADED: {fetch_errors}/{total_cats} categories failed to fetch "
-            f"(>{DEGRADED_THRESHOLD:.0%} threshold). NCAA.com is likely throttling. "
+            f"(>{DEGRADED_THRESHOLD:.0%} threshold). See the log: HTTP 404 means a wrong stat ID, 403/429 means throttling. "
             f"Carried-forward data was committed, but exiting non-zero to flag the run."
         )
         sys.exit(1)
